@@ -29,12 +29,19 @@ const HARDCODED = {
 };
 
 const inferredHost = String(process.env.RENDER_EXTERNAL_HOSTNAME || process.env.RENDER_SERVICE_NAME || process.env.HOSTNAME || "").toLowerCase();
-const inferredExecutorHost = /executer|executor/.test(inferredHost) && !/local|coordinator|backend-main|main/.test(inferredHost);
-const inferredCoordinatorHost = /local|coordinator|backend-main|main/.test(inferredHost);
-const rawMode = String(
+// Hardcoded deployment mapping (no env needed):
+// - coderx-executers-local => main/coordinator+local executor API
+// - coderx-executers1/2/3  => executor nodes
+const isKnownMainHost = inferredHost.includes("coderx-executers-local") || inferredHost.includes("executers-local");
+const isKnownExecutorHost = /coderx-executers[123]/.test(inferredHost) || (/executer|executor/.test(inferredHost) && !/local|coordinator|backend-main|main/.test(inferredHost));
+const inferredExecutorHost = isKnownExecutorHost && !isKnownMainHost;
+const inferredCoordinatorHost = isKnownMainHost || /local|coordinator|backend-main|main/.test(inferredHost);
+let rawMode = String(
   process.env.EXECUTOR_MODE ||
   (process.env.EXECUTOR_NODE_MODE === "true" ? "executor" : (inferredExecutorHost ? "executor" : (inferredCoordinatorHost ? "both" : "both")))
 ).trim().toLowerCase();
+if (isKnownMainHost) rawMode = "both";
+if (isKnownExecutorHost && !isKnownMainHost) rawMode = "executor";
 const executorMode = ["coordinator", "executor", "both"].includes(rawMode) ? rawMode : "both";
 const isProd = (process.env.NODE_ENV || "development") === "production";
 const executorSecret = String(process.env.EXECUTOR_SECRET || process.env.EXECUTOR_API_KEY || HARDCODED.executorApiKey || "").trim();
