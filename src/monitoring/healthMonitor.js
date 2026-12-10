@@ -60,28 +60,67 @@ export async function wakeExecutor(executorId) {
 let monitorStarted = false;
 let monitorTimer = null;
 
+async function applyHealthResult(db, ex, result) {
+  const update = { lastHealthCheck: new Date(), latencyMs: result.latencyMs, updatedAt: new Date() };
+  if (result.ok) {
+    update.status = "online";
+    update.lastHealthyAt = new Date();
+    update.lastError = null;
+    if (result.body?.capabilities?.languages) update.supportedLanguages = result.body.capabilities.languages;
+    if (result.body?.capabilities) update.capabilities = result.body.capabilities;
+  } else {
+    update.status = result.status === "sleeping" ? "sleeping" : "unhealthy";
+    update.lastError = result.error;
+  }
+  await db.collection("executors").updateOne({ _id: ex._id }, { $set: update });
+  return { ...ex, ...update, id: String(ex._id) };
+}
+
+export async function checkAndUpdateExecutor(executorId) {
+  const db = getDb();
+  const { ObjectId } = await import("mongodb");
+  if (!ObjectId.isValid(executorId)) return { ok: false, error: "Invalid executor id" };
+  const _id = new ObjectId(executorId);
+  const ex = await db.collection("executors").findOne({ _id });
+  if (!ex) return { ok: false, error: "Executor not found" };
+  const result = await checkExecutorHealth(ex);
+  const updated = await applyHealthResult(db, ex, result);
+  return {
+    ok: result.ok,
+    status: updated.status,
+    latencyMs: result.latencyMs ?? null,
+    error: result.error || null,
+    executor: {
+      id: String(updated._id || updated.id),
+      name: updated.name,
+      status: updated.status,
+      baseUrl: updated.baseUrl,
+      supportedLanguages: updated.supportedLanguages || [],
+      capabilities: updated.capabilities || {},
+      lastHealthCheck: updated.lastHealthCheck,
+      lastHealthyAt: updated.lastHealthyAt || null,
+      lastError: updated.lastError || null,
+      latencyMs: updated.latencyMs ?? null,
+    },
+  };
+}
+
 export async function runHealthMonitorOnce() {
   const db = getDb();
   const executors = await db.collection("executors").find({ enabled: true }).toArray();
+  let online = 0;
+  let unhealthy = 0;
   for (const ex of executors) {
     try {
       const result = await checkExecutorHealth(ex);
-      const update = { lastHealthCheck: new Date(), latencyMs: result.latencyMs, updatedAt: new Date() };
-      if (result.ok) {
-        update.status = "online";
-        update.lastHealthyAt = new Date();
-        update.lastError = null;
-        if (result.body?.capabilities?.languages) update.supportedLanguages = result.body.capabilities.languages;
-        if (result.body?.capabilities) update.capabilities = result.body.capabilities;
-      } else {
-        update.status = result.status === "sleeping" ? "sleeping" : "unhealthy";
-        update.lastError = result.error;
-      }
-      await db.collection("executors").updateOne({ _id: ex._id }, { $set: update });
+      await applyHealthResult(db, ex, result);
+      if (result.ok) online++; else unhealthy++;
     } catch (e) {
+      unhealthy++;
       await db.collection("executors").updateOne({ _id: ex._id }, { $set: { status: "unhealthy", lastError: e.message, lastHealthCheck: new Date(), updatedAt: new Date() } }).catch(() => {});
     }
   }
+  return { ok: true, checked: executors.length, online, unhealthy, checkedAt: new Date().toISOString() };
 }
 
 export function startHealthMonitor() {

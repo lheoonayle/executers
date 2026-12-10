@@ -3,7 +3,7 @@ import { asyncHandler } from "../utils/helpers.js";
 import { requireAuth, requireAdmin } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
 import { registerExecutor, listExecutors, getExecutorById, updateExecutor, deleteExecutor, getExecutorStats } from "../services/executorRegistry.service.js";
-import { checkExecutorHealth, runHealthMonitorOnce, wakeExecutor } from "../monitoring/healthMonitor.js";
+import { runHealthMonitorOnce, wakeExecutor, checkAndUpdateExecutor } from "../monitoring/healthMonitor.js";
 import { getDb } from "../config/db.js";
 import { ObjectId } from "mongodb";
 import { Router } from "express";
@@ -29,18 +29,23 @@ executorsRouter.get("/", asyncHandler(async (_req, res) => {
 
 executorsRouter.get("/stats/overview", asyncHandler(async (_req, res) => {
   const stats = await getExecutorStats();
-  res.json(stats);
+  res.json({ stats });
+}));
+
+// Alias for frontend compatibility
+executorsRouter.get("/stats/summary", asyncHandler(async (_req, res) => {
+  const stats = await getExecutorStats();
+  res.json({ stats });
 }));
 
 executorsRouter.post("/health-check", asyncHandler(async (_req, res) => {
   const result = await runHealthMonitorOnce();
-  res.json(result);
+  res.json(result || { ok: true });
 }));
 
 executorsRouter.post("/", validate(registerSchema), asyncHandler(async (req, res) => {
   const executor = await registerExecutor(req.body);
   // Fire-and-forget immediate health check.
-  const { checkAndUpdateExecutor } = await import("../monitoring/healthMonitor.js");
   checkAndUpdateExecutor(executor.id).catch(() => {});
   res.status(201).json({ executor });
 }));
@@ -61,7 +66,12 @@ executorsRouter.delete("/:executorId", asyncHandler(async (req, res) => {
 }));
 
 executorsRouter.post("/:executorId/health-check", asyncHandler(async (req, res) => {
-  const { checkAndUpdateExecutor } = await import("../monitoring/healthMonitor.js");
+  const result = await checkAndUpdateExecutor(req.params.executorId);
+  res.json(result);
+}));
+
+// Alias for frontend compatibility
+executorsRouter.post("/:executorId/test", asyncHandler(async (req, res) => {
   const result = await checkAndUpdateExecutor(req.params.executorId);
   res.json(result);
 }));
