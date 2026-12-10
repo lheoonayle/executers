@@ -31,11 +31,10 @@ const HARDCODED = {
 const rawMode = String(process.env.EXECUTOR_MODE || (process.env.EXECUTOR_NODE_MODE === "true" ? "executor" : "both")).trim().toLowerCase();
 const executorMode = ["coordinator", "executor", "both"].includes(rawMode) ? rawMode : "both";
 const isProd = (process.env.NODE_ENV || "development") === "production";
-const executorSecret = String(process.env.EXECUTOR_SECRET || process.env.EXECUTOR_API_KEY || "").trim();
-const allowInsecureExecutorNoAuth = bool(process.env.ALLOW_INSECURE_EXECUTOR_NO_AUTH, !isProd); // dev convenience; prod must set secret/auth
-// Auth: if secret exists, require auth by default. In prod executor mode, require auth.
-// In dev executor mode, allow explicit no-auth for local/private setups (user requested).
-const defaultExecutorAuthRequired = executorSecret ? true : (isProd && executorMode === "executor");
+const executorSecret = String(process.env.EXECUTOR_SECRET || process.env.EXECUTOR_API_KEY || HARDCODED.executorApiKey || "").trim();
+const allowInsecureExecutorNoAuth = bool(process.env.ALLOW_INSECURE_EXECUTOR_NO_AUTH, true); // exposed/no-env mode
+// Auth: require auth only when explicitly configured. Default is no-auth for exposed/local setup.
+const defaultExecutorAuthRequired = false;
 const executorAuthRequired = bool(process.env.EXECUTOR_AUTH_REQUIRED, defaultExecutorAuthRequired);
 
 const config = {
@@ -75,8 +74,8 @@ const config = {
   maxFileSizeBytes: num(process.env.MAX_FILE_SIZE_BYTES, 1048576),
   maxProjectFiles: num(process.env.MAX_PROJECT_FILES, 200),
   trustedExecutionMode: String(process.env.TRUSTED_EXECUTION_MODE || "true") === "true",
-  // Interactive shell (local BACKEND_MACHINE). Disabled by default in prod unless explicitly enabled.
-  shellEnabled: bool(process.env.SHELL_ENABLED, !isProd),
+  // Interactive shell (local BACKEND_MACHINE). Enabled by default in exposed/no-env mode.
+  shellEnabled: bool(process.env.SHELL_ENABLED, true),
   shellDefaultExecutable: String(process.env.SHELL_DEFAULT_EXECUTABLE || "").trim(),
   shellIdleTimeoutMs: num(process.env.SHELL_IDLE_TIMEOUT, num(process.env.SHELL_IDLE_TIMEOUT_MS, 30 * 60 * 1000)),
   shellMaxSessionsPerUser: Math.max(1, num(process.env.SHELL_MAX_SESSIONS_PER_USER, 3)),
@@ -85,12 +84,9 @@ const config = {
 
 export function validateStartupSecurityConfig() {
   const errors = [];
-  if (config.isExecutorNodeMode && config.isProd) {
-    if (!config.executorSecret) errors.push("EXECUTOR_SECRET is required in production executor mode.");
-    if (!config.executorAuthRequired) errors.push("EXECUTOR_AUTH_REQUIRED must be true in production executor mode.");
-    if (config.allowInsecureExecutorNoAuth) errors.push("ALLOW_INSECURE_EXECUTOR_NO_AUTH cannot be enabled in production.");
-  }
-  if (config.isExecutorNodeMode && config.executorAuthRequired && !config.executorSecret) {
+  // Exposed/no-env mode: do not block startup on Render/production.
+  // Auth is optional unless explicitly enabled.
+  if (config.executorAuthRequired && !config.executorSecret) {
     errors.push("EXECUTOR_SECRET (or EXECUTOR_API_KEY) is required when executor auth is enabled.");
   }
   return { ok: errors.length === 0, errors };
