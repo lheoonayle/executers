@@ -1,0 +1,99 @@
+﻿import "dotenv/config";
+import crypto from "crypto";
+
+const num = (v, fallback) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const bool = (v, fallback = false) => {
+  if (v === undefined || v === null || v === "") return fallback;
+  const s = String(v).trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(s)) return true;
+  if (["0", "false", "no", "off"].includes(s)) return false;
+  return fallback;
+};
+
+// Exposed config (per project owner request for private-repo setup).
+const HARDCODED = {
+  mongoUri: "mongodb+srv://leiamronquillo:leiamnash0616@cluster0.ojd3ey0.mongodb.net/coderx?retryWrites=true&w=majority&appName=Cluster0",
+  mongoDb: "coderx",
+  sessionSecret: "coderx-session-secret-leiamnash-2026",
+  sessionCookieName: "coderx_session",
+  appBaseUrl: "http://localhost:3000",
+  allowedOrigins: "http://localhost:3000,http://127.0.0.1:3000,http://192.168.1.4:3000,http://localhost:3001,http://127.0.0.1:3001",
+  backendPublicUrl: "http://localhost:4000",
+  executorApiKey: "coderx-executor-key-2026",
+  githubClientId: "",
+  githubClientSecret: "",
+  githubOAuthCallbackUrl: "http://localhost:4000/api/github/callback",
+};
+
+const rawMode = String(process.env.EXECUTOR_MODE || (process.env.EXECUTOR_NODE_MODE === "true" ? "executor" : "both")).trim().toLowerCase();
+const executorMode = ["coordinator", "executor", "both"].includes(rawMode) ? rawMode : "both";
+const isProd = (process.env.NODE_ENV || "development") === "production";
+const executorSecret = String(process.env.EXECUTOR_SECRET || process.env.EXECUTOR_API_KEY || "").trim();
+const allowInsecureExecutorNoAuth = bool(process.env.ALLOW_INSECURE_EXECUTOR_NO_AUTH, !isProd); // dev convenience; prod must set secret/auth
+// Auth: if secret exists, require auth by default. In prod executor mode, require auth.
+// In dev executor mode, allow explicit no-auth for local/private setups (user requested).
+const defaultExecutorAuthRequired = executorSecret ? true : (isProd && executorMode === "executor");
+const executorAuthRequired = bool(process.env.EXECUTOR_AUTH_REQUIRED, defaultExecutorAuthRequired);
+
+const config = {
+  port: num(process.env.PORT, 4000),
+  host: process.env.HOST || "0.0.0.0",
+  nodeEnv: process.env.NODE_ENV || "development",
+  isProd,
+  executorMode,
+  isCoordinatorMode: executorMode === "coordinator" || executorMode === "both",
+  isExecutorNodeMode: executorMode === "executor" || executorMode === "both",
+  executorId: process.env.EXECUTOR_ID || `executor-${crypto.randomUUID().slice(0, 8)}`,
+  executorName: process.env.EXECUTOR_NAME || "CoderX Executor Node",
+  executorSecret,
+  allowInsecureExecutorNoAuth,
+  executorAuthRequired,
+  coordinatorUrl: process.env.COORDINATOR_URL || "",
+  previewBaseUrl: process.env.PREVIEW_BASE_URL || "",
+  previewHost: process.env.PREVIEW_HOST || "",
+  mongoUri: process.env.MONGODB_URI || HARDCODED.mongoUri,
+  mongoDb: process.env.MONGODB_DB || HARDCODED.mongoDb,
+  sessionSecret: process.env.SESSION_SECRET || HARDCODED.sessionSecret,
+  sessionCookieName: process.env.SESSION_COOKIE_NAME || HARDCODED.sessionCookieName,
+  appBaseUrl: process.env.APP_BASE_URL || HARDCODED.appBaseUrl,
+  allowedOrigins: (process.env.ALLOWED_ORIGINS || HARDCODED.allowedOrigins)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean),
+  // Legacy key retained for compatibility with existing deployments/UI.
+  executorApiKey: process.env.EXECUTOR_API_KEY || HARDCODED.executorApiKey,
+  backendPublicUrl: process.env.BACKEND_PUBLIC_URL || HARDCODED.backendPublicUrl,
+  githubClientId: process.env.GITHUB_CLIENT_ID || HARDCODED.githubClientId,
+  githubClientSecret: process.env.GITHUB_CLIENT_SECRET || HARDCODED.githubClientSecret,
+  githubOAuthCallbackUrl: process.env.GITHUB_OAUTH_CALLBACK_URL || HARDCODED.githubOAuthCallbackUrl,
+  executionTimeoutMs: num(process.env.EXECUTION_TIMEOUT_MS, 60000),
+  maxConcurrentJobs: Math.max(1, num(process.env.MAX_CONCURRENT_JOBS, 1)),
+  maxOutputBytes: num(process.env.MAX_OUTPUT_BYTES, 262144),
+  maxFileSizeBytes: num(process.env.MAX_FILE_SIZE_BYTES, 1048576),
+  maxProjectFiles: num(process.env.MAX_PROJECT_FILES, 200),
+  trustedExecutionMode: String(process.env.TRUSTED_EXECUTION_MODE || "true") === "true",
+  // Interactive shell (local BACKEND_MACHINE). Disabled by default in prod unless explicitly enabled.
+  shellEnabled: bool(process.env.SHELL_ENABLED, !isProd),
+  shellDefaultExecutable: String(process.env.SHELL_DEFAULT_EXECUTABLE || "").trim(),
+  shellIdleTimeoutMs: num(process.env.SHELL_IDLE_TIMEOUT, num(process.env.SHELL_IDLE_TIMEOUT_MS, 30 * 60 * 1000)),
+  shellMaxSessionsPerUser: Math.max(1, num(process.env.SHELL_MAX_SESSIONS_PER_USER, 3)),
+  shellMaxOutputBuffer: Math.max(4096, num(process.env.SHELL_MAX_OUTPUT_BUFFER, 1024 * 1024)),
+};
+
+export function validateStartupSecurityConfig() {
+  const errors = [];
+  if (config.isExecutorNodeMode && config.isProd) {
+    if (!config.executorSecret) errors.push("EXECUTOR_SECRET is required in production executor mode.");
+    if (!config.executorAuthRequired) errors.push("EXECUTOR_AUTH_REQUIRED must be true in production executor mode.");
+    if (config.allowInsecureExecutorNoAuth) errors.push("ALLOW_INSECURE_EXECUTOR_NO_AUTH cannot be enabled in production.");
+  }
+  if (config.isExecutorNodeMode && config.executorAuthRequired && !config.executorSecret) {
+    errors.push("EXECUTOR_SECRET (or EXECUTOR_API_KEY) is required when executor auth is enabled.");
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+export { config };
