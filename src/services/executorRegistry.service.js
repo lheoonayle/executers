@@ -5,9 +5,9 @@ import { detectLocalCapabilities, mergeCapabilitiesWithConfig } from "./capabili
 import { config } from "../config/env.js";
 
 const DEFAULT_REMOTE_EXECUTORS = [
-  { name: "CoderX Executor 1", provider: "render", baseUrl: "https://coderx-executers1.onrender.com", maxConcurrentJobs: 1 },
-  { name: "CoderX Executor 2", provider: "render", baseUrl: "https://coderx-executers2.onrender.com", maxConcurrentJobs: 1 },
-  { name: "CoderX Executor 3", provider: "render", baseUrl: "https://coderx-executers3.onrender.com", maxConcurrentJobs: 1 },
+  { name: "CoderX Executor 1", provider: "render", baseUrl: "https://coderx-executers1.onrender.com", maxConcurrentJobs: 1, supportedLanguages: ["javascript","node","python","java","c","cpp","go","rust","php","ruby","bash"] },
+  { name: "CoderX Executor 2", provider: "render", baseUrl: "https://coderx-executers2.onrender.com", maxConcurrentJobs: 1, supportedLanguages: ["javascript","node","python","java","c","cpp","go","rust","php","ruby","bash"] },
+  { name: "CoderX Executor 3", provider: "render", baseUrl: "https://coderx-executers3.onrender.com", maxConcurrentJobs: 1, supportedLanguages: ["javascript","node","python","java","c","cpp","go","rust","php","ruby","bash"] },
 ];
 
 function oid(id) {
@@ -95,9 +95,13 @@ export async function ensureDefaultExecutors() {
     const baseUrl = String(item.baseUrl).replace(/\/$/, "");
     const existing = await db.collection("executors").findOne({ baseUrl });
     if (existing) {
+      const patch = { name: existing.name || item.name, provider: existing.provider || item.provider, enabled: true, updatedAt: now };
+      if ((!Array.isArray(existing.supportedLanguages) || existing.supportedLanguages.length === 0) && Array.isArray(item.supportedLanguages)) {
+        patch.supportedLanguages = item.supportedLanguages;
+      }
       await db.collection("executors").updateOne(
         { _id: existing._id },
-        { $set: { name: existing.name || item.name, provider: existing.provider || item.provider, enabled: true, updatedAt: now } }
+        { $set: patch }
       );
       continue;
     }
@@ -106,8 +110,8 @@ export async function ensureDefaultExecutors() {
       provider: item.provider || "",
       baseUrl,
       apiKey: "",
-      supportedLanguages: [],
-      capabilities: {},
+      supportedLanguages: Array.isArray(item.supportedLanguages) ? item.supportedLanguages : [],
+      capabilities: item.capabilities && typeof item.capabilities === "object" ? item.capabilities : {},
       maxConcurrentJobs: Math.max(1, Number(item.maxConcurrentJobs) || 1),
       currentLoad: 0,
       status: "unknown",
@@ -213,6 +217,16 @@ export async function selectExecutorForJob({ runtime, language, caps: capsHint =
   const remotes = await db.collection("executors").find({ enabled: true }).sort({ latencyMs: 1, updatedAt: -1 }).toArray();
   const compatible = remotes.filter((ex) => executorSupportsRuntime(ex, runtime, language));
 
+  const rank = (ex) => (executorHasKnownCaps(ex) ? 0 : 1);
+  compatible.sort((a, b) => {
+    const ra = rank(a), rb = rank(b);
+    if (ra !== rb) return ra - rb;
+    const la = Number(a.latencyMs ?? 999999);
+    const lb = Number(b.latencyMs ?? 999999);
+    if (la !== lb) return la - lb;
+    return 0;
+  });
+
   const online = compatible.find((ex) => ["online"].includes(ex.status) && (ex.currentLoad || 0) < (ex.maxConcurrentJobs || 1));
   if (online) return { executor: { ...online, type: "remote" }, reason: null };
 
@@ -221,6 +235,10 @@ export async function selectExecutorForJob({ runtime, language, caps: capsHint =
     const { wakeExecutor } = await import("../monitoring/healthMonitor.js");
     const woke = await wakeExecutor(String(sleeping._id));
     if (woke) return { executor: { ...woke, type: "remote" }, reason: null };
+    // If wake failed but executor is unprobed, try dispatching anyway; remote may still be booting.
+    if (!executorHasKnownCaps(sleeping)) {
+      return { executor: { ...sleeping, type: "remote" }, reason: null, tentative: true };
+    }
   }
 
   const busy = compatible.find((ex) => ["busy", "online"].includes(ex.status));
@@ -247,12 +265,30 @@ function isRuntimeSupportedByCaps(runtime, caps) {
   return !!caps?.supports?.[key];
 }
 
+function executorHasKnownCaps(executor) {
+  const caps = executor?.capabilities || {};
+  return !!(caps.checkedAt || (caps.runtimes && Object.keys(caps.runtimes).length) || (caps.supportedRuntimes && caps.supportedRuntimes.length));
+}
+
 function executorSupportsRuntime(executor, runtime, language) {
   const langs = (executor.supportedLanguages || []).map((s) => String(s).toLowerCase());
   const caps = executor.capabilities || {};
   const runtimes = caps.runtimes || {};
-  if (runtime && runtimes[runtime]?.verified) return true;
-  if (runtime && caps.supports && caps.supports[runtime]) return true;
+  const hasKnownCaps = executorHasKnownCaps(executor);
+  const hasLangHints = langs.length > 0;
+
+  // If health/capabilities were probed, trust the probe result.
+  if (hasKnownCaps) {
+    if (runtime && runtimes[runtime]) return !!runtimes[runtime].verified;
+    if (runtime && caps.supports && Object.prototype.hasOwnProperty.call(caps.supports, runtime)) return !!caps.supports[runtime];
+    if (runtime && langs.includes(String(runtime).toLowerCase())) return true;
+    if (language && langs.includes(String(language).toLowerCase())) return true;
+    if (runtime === "node" && (langs.includes("javascript") || langs.includes("nodejs"))) return true;
+    return false;
+  }
+
+  // Unprobed executor (freshly registered / sleeping): allow tentative match so we can wake/probe it.
+  if (!hasLangHints) return true;
   if (runtime && langs.includes(String(runtime).toLowerCase())) return true;
   if (language && langs.includes(String(language).toLowerCase())) return true;
   if (runtime === "node" && (langs.includes("javascript") || langs.includes("nodejs"))) return true;

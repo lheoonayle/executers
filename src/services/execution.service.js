@@ -152,6 +152,7 @@ function resolveRunPlan(project) {
 function runtimeReady(caps, runtime) {
   const rt = caps?.runtimes?.[runtime];
   if (rt) return !!rt.verified;
+  if (runtime === "node" && !!process.version) return true; // backend itself runs on Node
   return !!caps?.supports?.[runtime];
 }
 
@@ -254,7 +255,10 @@ async function dispatchLocalExecution({ executionId, project, files, plan, caps:
   }
   const need = spec.runtime;
   if (need !== "static" && !runtimeReady(caps, need)) {
-    throw badRequest(`Runtime "${need}" is not available on the local executor (not installed/verified). Add a remote executor that supports it or install the toolchain.`);
+    // Node should always be runnable on a Node-hosted BACKEND_MACHINE.
+    if (!(need === "node" && process.version)) {
+      throw badRequest(`Runtime "${need}" is not available on the local executor (not installed/verified). Add a remote executor that supports it or install the toolchain.`);
+    }
   }
 
   await updateExecution(executionId, { status: "running", startTime: new Date() });

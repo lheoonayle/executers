@@ -18,7 +18,8 @@ RUN npm install --omit=dev
 COPY . .
 
 ENV NODE_ENV=production
-ENV EXECUTOR_MODE=executor
+# EXECUTOR_MODE is auto-detected by hostname in code (local=both, executers1/2/3=executor).
+# Do not hardcode here so the same image can run all 4 services.
 EXPOSE 4000
 
 CMD ["npm", "start"]

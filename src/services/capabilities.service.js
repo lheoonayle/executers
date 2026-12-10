@@ -52,6 +52,23 @@ async function check(cmd, args = ["--version"], label = cmd) {
   };
 }
 
+function currentNodeTool() {
+  const ver = process.version || null;
+  const ok = !!ver;
+  return {
+    name: "node",
+    command: process.execPath || "node",
+    args: ["--version"],
+    installed: ok,
+    verified: ok,
+    available: ok,
+    version: ver,
+    pathHint: process.execPath || null,
+    status: ok ? "ok" : "missing",
+    error: ok ? null : "Node runtime not detected",
+  };
+}
+
 function runtimeEntry({ id, adapterImplemented, requiredBinaries, detected, notes = [], supportedProjectTypes = [] }) {
   const installed = requiredBinaries.every((b) => detected[b]?.installed);
   const verified = requiredBinaries.every((b) => detected[b]?.verified);
@@ -130,19 +147,33 @@ export async function detectLocalCapabilities(force = false) {
     check("git", ["--version"], "git"),
   ]);
   const byName = Object.fromEntries(checks.map((c) => [c.name, c]));
+  // This backend is already running on Node; if shell probing fails, still report Node as available.
+  const nodeTool = byName.node;
+  if (!nodeTool?.verified && process.version) {
+    byName.node = { ...currentNodeTool(), error: nodeTool?.error || null, status: "ok" };
+  } else if (nodeTool && !nodeTool.pathHint && process.execPath) {
+    byName.node = { ...nodeTool, pathHint: process.execPath };
+  }
   const has = (n) => !!byName[n]?.verified;
   const pythonCmd = has("python") ? "python" : (has("python3") ? "python3" : null);
   const shellProbe = await probePty();
 
   const runtimes = {
-    node: runtimeEntry({
-      id: "node",
-      adapterImplemented: true,
-      requiredBinaries: has("node") ? ["node", ...(has("npm") ? ["npm"] : [])] : ["node"],
-      detected: byName,
-      supportedProjectTypes: ["node-script", "express", "react-vite (if deps/build tools present)", "nextjs (if deps/build tools present)"],
-      notes: [!has("npm") ? "npm not verified; dependency install may be unavailable." : null].filter(Boolean),
-    }),
+    node: (() => {
+      const entry = runtimeEntry({
+        id: "node",
+        adapterImplemented: true,
+        requiredBinaries: ["node"], // npm is optional for running scripts
+        detected: byName,
+        supportedProjectTypes: ["node-script", "express", "react-vite (if deps/build tools present)", "nextjs (if deps/build tools present)"],
+        notes: [!has("npm") ? "npm not verified; dependency install may be unavailable." : null].filter(Boolean),
+      });
+      return {
+        ...entry,
+        packageManagers: { npm: !!has("npm"), npx: !!has("npx") },
+        command: byName.node?.command || process.execPath || "node",
+      };
+    })(),
     python: runtimeEntry({
       id: "python",
       adapterImplemented: true,
@@ -241,7 +272,7 @@ export async function detectLocalCapabilities(force = false) {
     supportedRuntimes,
     languages: [...new Set(languages)],
     supports: Object.fromEntries(Object.entries(runtimes).map(([k, v]) => [k, !!v.verified])),
-    commands: { python: pythonCmd, shell: has("bash") ? "bash" : (has("sh") ? "sh" : (process.platform === "win32" ? "powershell.exe" : null)) },
+    commands: { node: byName.node?.command || process.execPath || "node", python: pythonCmd, shell: has("bash") ? "bash" : (has("sh") ? "sh" : (process.platform === "win32" ? "powershell.exe" : null)) },
     features: {
       execution: supportedRuntimes.length > 0,
       interactiveShell: shellProbe.available, // PTY available (or fallback handled by shell service; capability endpoint reports details)

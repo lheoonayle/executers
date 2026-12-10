@@ -50,6 +50,7 @@ export async function resolveRunSpec({ plan, caps }) {
   const runtime = normalizeRuntimeId(plan?.runtime || plan?.language);
   const entry = plan?.entryPoint || "";
   const runCommand = String(plan?.runCommand || "").trim();
+  const nodeCmd = caps?.commands?.node || process.execPath || "node";
   const python = caps?.commands?.python || "python";
   const shell = caps?.commands?.shell || "bash";
 
@@ -61,7 +62,7 @@ export async function resolveRunSpec({ plan, caps }) {
 
   switch (runtime) {
     case "node":
-      if (entry) return { runtime, cmd: "node", args: [entry], shellMode: false, commandLabel: `node ${entry}` };
+      if (entry) return { runtime, cmd: nodeCmd, args: [entry], shellMode: false, commandLabel: `node ${entry}` };
       return null;
     case "python":
       if (entry) return { runtime, cmd: python, args: [entry], shellMode: false, commandLabel: `${python} ${entry}` };
