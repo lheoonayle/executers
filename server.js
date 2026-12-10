@@ -26,6 +26,7 @@ import { attachShellGateway } from "./src/websocket/shellGateway.js";
 import { startHealthMonitor } from "./src/monitoring/healthMonitor.js";
 import { recoverStaleExecutions } from "./src/services/execution.service.js";
 import { executorNodeRouter } from "./src/api/executorNode.routes.js";
+import { ensureDefaultExecutors } from "./src/services/executorRegistry.service.js";
 
 const app = express();
 app.set("trust proxy", 1);
@@ -117,6 +118,7 @@ async function start() {
   if (config.isCoordinatorMode) {
     await connectDb();
     await recoverStaleExecutions().catch((e) => console.error("[recoverStaleExecutions]", e.message));
+    await ensureDefaultExecutors().catch((e) => console.error("[ensureDefaultExecutors]", e.message));
     startHealthMonitor();
   } else {
     console.log("[BACKEND_MACHINE] starting in executor-only mode (no MongoDB connection required)");
@@ -131,3 +133,4 @@ start().catch((err) => {
   console.error("Failed to start BACKEND_MACHINE:", err);
   process.exit(1);
 });
+

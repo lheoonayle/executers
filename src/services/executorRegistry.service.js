@@ -4,6 +4,12 @@ import { badRequest, notFound } from "../utils/httpError.js";
 import { detectLocalCapabilities, mergeCapabilitiesWithConfig } from "./capabilities.service.js";
 import { config } from "../config/env.js";
 
+const DEFAULT_REMOTE_EXECUTORS = [
+  { name: "CoderX Executor 1", provider: "render", baseUrl: "https://coderx-executers1.onrender.com", maxConcurrentJobs: 1 },
+  { name: "CoderX Executor 2", provider: "render", baseUrl: "https://coderx-executers2.onrender.com", maxConcurrentJobs: 1 },
+  { name: "CoderX Executor 3", provider: "render", baseUrl: "https://coderx-executers3.onrender.com", maxConcurrentJobs: 1 },
+];
+
 function oid(id) {
   if (!ObjectId.isValid(id)) throw badRequest("Invalid executor id");
   return new ObjectId(id);
@@ -40,10 +46,30 @@ export async function registerExecutor({ name, provider, baseUrl, apiKey, suppor
   try { url = new URL(String(baseUrl).trim()); } catch { throw badRequest("Invalid baseUrl"); }
   if (!["http:", "https:"].includes(url.protocol)) throw badRequest("baseUrl must be http or https");
   const now = new Date();
+  const normalizedBaseUrl = url.toString().replace(/\/$/, "");
+  const existing = await db.collection("executors").findOne({ baseUrl: normalizedBaseUrl });
+  if (existing) {
+    await db.collection("executors").updateOne(
+      { _id: existing._id },
+      { $set: {
+        name: String(name).trim().slice(0, 100),
+        provider: String(provider || "").trim().slice(0, 100),
+        baseUrl: normalizedBaseUrl,
+        apiKey: String(apiKey || "").trim(),
+        supportedLanguages: Array.isArray(supportedLanguages) ? supportedLanguages.map((s) => String(s).trim().toLowerCase()).filter(Boolean) : (existing.supportedLanguages || []),
+        capabilities: capabilities && typeof capabilities === "object" ? capabilities : (existing.capabilities || {}),
+        maxConcurrentJobs: Math.max(1, Number(maxConcurrentJobs) || 1),
+        enabled: true,
+        updatedAt: now,
+      } }
+    );
+    const updated = await db.collection("executors").findOne({ _id: existing._id });
+    return sanitizeExecutor(updated);
+  }
   const doc = {
     name: String(name).trim().slice(0, 100),
     provider: String(provider || "").trim().slice(0, 100),
-    baseUrl: url.toString().replace(/\/$/, ""),
+    baseUrl: normalizedBaseUrl,
     apiKey: String(apiKey || "").trim(), // optional (for private no-auth executor nodes)
     supportedLanguages: Array.isArray(supportedLanguages) ? supportedLanguages.map((s) => String(s).trim().toLowerCase()).filter(Boolean) : [],
     capabilities: capabilities && typeof capabilities === "object" ? capabilities : {},
@@ -60,6 +86,41 @@ export async function registerExecutor({ name, provider, baseUrl, apiKey, suppor
   };
   const result = await db.collection("executors").insertOne(doc);
   return sanitizeExecutor({ ...doc, _id: result.insertedId });
+}
+
+export async function ensureDefaultExecutors() {
+  const db = getDb();
+  const now = new Date();
+  for (const item of DEFAULT_REMOTE_EXECUTORS) {
+    const baseUrl = String(item.baseUrl).replace(/\/$/, "");
+    const existing = await db.collection("executors").findOne({ baseUrl });
+    if (existing) {
+      await db.collection("executors").updateOne(
+        { _id: existing._id },
+        { $set: { name: existing.name || item.name, provider: existing.provider || item.provider, enabled: true, updatedAt: now } }
+      );
+      continue;
+    }
+    await db.collection("executors").insertOne({
+      name: item.name,
+      provider: item.provider || "",
+      baseUrl,
+      apiKey: "",
+      supportedLanguages: [],
+      capabilities: {},
+      maxConcurrentJobs: Math.max(1, Number(item.maxConcurrentJobs) || 1),
+      currentLoad: 0,
+      status: "unknown",
+      enabled: true,
+      lastHealthCheck: null,
+      lastHealthyAt: null,
+      latencyMs: null,
+      lastError: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+  return DEFAULT_REMOTE_EXECUTORS.map((x) => x.baseUrl.replace(/\/$/, ""));
 }
 
 export async function listExecutors() {
@@ -218,3 +279,4 @@ export async function getExecutorStats() {
     recentFailures: recentFailures.map((e) => ({ id: String(e._id), status: e.status, error: e.error, createdAt: e.createdAt, language: e.language })),
   };
 }
+

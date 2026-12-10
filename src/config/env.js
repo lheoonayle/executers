@@ -20,15 +20,21 @@ const HARDCODED = {
   sessionSecret: "coderx-session-secret-leiamnash-2026",
   sessionCookieName: "coderx_session",
   appBaseUrl: "http://localhost:3000",
-  allowedOrigins: "http://localhost:3000,http://127.0.0.1:3000,http://192.168.1.4:3000,http://localhost:3001,http://127.0.0.1:3001",
-  backendPublicUrl: "http://localhost:4000",
+  allowedOrigins: "http://localhost:3000,http://127.0.0.1:3000,http://192.168.1.4:3000,http://localhost:3001,http://127.0.0.1:3001,https://coderx-executers-local.onrender.com",
+  backendPublicUrl: "https://coderx-executers-local.onrender.com",
   executorApiKey: "coderx-executor-key-2026",
   githubClientId: "",
   githubClientSecret: "",
-  githubOAuthCallbackUrl: "http://localhost:4000/api/github/callback",
+  githubOAuthCallbackUrl: "https://coderx-executers-local.onrender.com/api/github/callback",
 };
 
-const rawMode = String(process.env.EXECUTOR_MODE || (process.env.EXECUTOR_NODE_MODE === "true" ? "executor" : "both")).trim().toLowerCase();
+const inferredHost = String(process.env.RENDER_EXTERNAL_HOSTNAME || process.env.RENDER_SERVICE_NAME || process.env.HOSTNAME || "").toLowerCase();
+const inferredExecutorHost = /executer|executor/.test(inferredHost) && !/local|coordinator|backend-main|main/.test(inferredHost);
+const inferredCoordinatorHost = /local|coordinator|backend-main|main/.test(inferredHost);
+const rawMode = String(
+  process.env.EXECUTOR_MODE ||
+  (process.env.EXECUTOR_NODE_MODE === "true" ? "executor" : (inferredExecutorHost ? "executor" : (inferredCoordinatorHost ? "both" : "both")))
+).trim().toLowerCase();
 const executorMode = ["coordinator", "executor", "both"].includes(rawMode) ? rawMode : "both";
 const isProd = (process.env.NODE_ENV || "development") === "production";
 const executorSecret = String(process.env.EXECUTOR_SECRET || process.env.EXECUTOR_API_KEY || HARDCODED.executorApiKey || "").trim();
